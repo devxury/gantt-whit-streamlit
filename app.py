@@ -1,3 +1,4 @@
+#app.py
 import streamlit
 import plotly.figure_factory
 import pandas
@@ -117,7 +118,7 @@ def render_task_management_interface():
         if delete_button_is_clicked:
             delete_task_from_session_state(task_index)
         else:
-            update_button_is_clicked = column_update_button.button("Actualizar", key=f"update_button_{task_index}")
+            update_button_is_clicked = column_update_button.button("actualizar", key=f"update_button_{task_index}")
             if update_button_is_clicked and new_task_resource != current_task_resource:
                 update_task_status_in_session_state(task_index, new_task_resource)
 

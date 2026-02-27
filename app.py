@@ -1,96 +1,135 @@
-import streamlit as st
-import plotly.figure_factory as ff
-import pandas as pd
-from datetime import datetime, timedelta
+import streamlit
+import plotly.figure_factory
+import pandas
+from datetime import datetime
 
-def load_data_from_csv():
+def load_task_dataframe_from_comma_separated_values():
     try:
-        df = pd.read_csv("all_data.csv", index_col=0)
-        df['Start'] = pd.to_datetime(df['Start'])
-        df['Finish'] = pd.to_datetime(df['Finish'])
-        return df
+        task_dataframe = pandas.read_csv("all_data.csv", index_col=0)
+        task_dataframe['Start'] = pandas.to_datetime(task_dataframe['Start'])
+        task_dataframe['Finish'] = pandas.to_datetime(task_dataframe['Finish'])
+        return task_dataframe
     except FileNotFoundError:
-        st.warning("El archivo all_data.csv no existe.")
-        return pd.DataFrame(columns=["Task", "Start", "Finish", "Resource"])
+        streamlit.warning("El archivo all_data.csv no existe.")
+        return pandas.DataFrame(columns=["Task", "Start", "Finish", "Resource"])
 
-def save_data_to_csv(df):
-    df.to_csv("all_data.csv")
+def save_task_dataframe_to_comma_separated_values(task_dataframe):
+    task_dataframe.to_csv("all_data.csv")
 
-def update_and_save_tasks():
-    df = pd.DataFrame(st.session_state.tasks)
-    save_data_to_csv(df)
+def synchronize_session_state_and_save_data():
+    task_dataframe = pandas.DataFrame(streamlit.session_state.tasks_list)
+    save_task_dataframe_to_comma_separated_values(task_dataframe)
 
-df = load_data_from_csv()
+def initialize_session_state():
+    if "tasks_list" not in streamlit.session_state:
+        initial_task_dataframe = load_task_dataframe_from_comma_separated_values()
+        streamlit.session_state.tasks_list = initial_task_dataframe.to_dict(orient="records")
 
-if "tasks" not in st.session_state:
-    st.session_state.tasks = df.to_dict(orient="records")
+def render_gantt_chart():
+    current_task_dataframe = pandas.DataFrame(streamlit.session_state.tasks_list)
+    
+    if current_task_dataframe.empty:
+        return
 
-st.dataframe(df)
+    status_colors_dictionary = {
+        'Not Started': 'rgb(220, 0, 0)',
+        'Incomplete': 'rgb(255, 229, 41)',
+        'Complete': 'rgb(0, 255, 100)'
+    }
 
-def create_gantt(df):
-    colors = {'Not Started': 'rgb(220, 0, 0)',
-              'Incomplete': 'rgb(255, 229, 41)',
-              'Complete': 'rgb(0, 255, 100)'}
+    gantt_figure = plotly.figure_factory.create_gantt(
+        current_task_dataframe, 
+        colors=status_colors_dictionary, 
+        index_col='Resource', 
+        show_colorbar=True,
+        group_tasks=True, 
+        showgrid_x=True, 
+        showgrid_y=True
+    )
 
-    fig = ff.create_gantt(df, colors=colors, index_col='Resource', show_colorbar=True,
-                          group_tasks=True, showgrid_x=True, showgrid_y=True)
+    gantt_figure.update_xaxes(type='date', tickformat="%d-%m-%Y %H:%M")
+    streamlit.plotly_chart(gantt_figure, use_container_width=True)
 
-    fig.update_xaxes(type='date', tickformat="%d-%m-%Y %H:%M")
+def render_add_new_task_form():
+    with streamlit.form("add_new_task_form"):
+        task_name_input = streamlit.text_input('Task')
+        start_date_input = streamlit.date_input('Start date')
+        start_time_input = streamlit.time_input('Start time')
+        finish_date_input = streamlit.date_input('Finish date')
+        finish_time_input = streamlit.time_input('Finish time')
+        task_status_resource_input = streamlit.selectbox('Resource', ['Not Started', 'Incomplete', 'Complete'])
 
-    st.plotly_chart(fig, use_container_width=True)
+        form_is_submitted = streamlit.form_submit_button("Add Task")
+        
+        if form_is_submitted:
+            if start_date_input and start_time_input and finish_date_input and finish_time_input:
+                combined_start_datetime = datetime.combine(start_date_input, start_time_input)
+                combined_finish_datetime = datetime.combine(finish_date_input, finish_time_input)
+                
+                new_task_dictionary = {
+                    "Task": task_name_input,
+                    "Start": combined_start_datetime,
+                    "Finish": combined_finish_datetime,
+                    "Resource": task_status_resource_input
+                }
+                
+                streamlit.session_state.tasks_list.append(new_task_dictionary)
+                synchronize_session_state_and_save_data()  
+                streamlit.rerun()
+            else:
+                streamlit.error("Por favor, completa todas las fechas y horas.")
 
-create_gantt(df)
+def delete_task_from_session_state(task_index):
+    del streamlit.session_state.tasks_list[task_index]
+    synchronize_session_state_and_save_data()  
+    streamlit.rerun()
 
-with st.form("add_task"):
-    task = st.text_input('Task')
-    start_date = st.date_input('Start date')
-    start_time = st.time_input('Start time')
-    finish_date = st.date_input('Finish date')
-    finish_time = st.time_input('Finish time')
-    resource = st.selectbox('Resource', ['Not Started', 'Incomplete', 'Complete'])
+def update_task_status_in_session_state(task_index, new_task_resource):
+    streamlit.session_state.tasks_list[task_index]["Resource"] = new_task_resource
+    synchronize_session_state_and_save_data()  
+    streamlit.rerun()
 
-    submitted = st.form_submit_button("Add Task")
-    if submitted:
-        if start_date and start_time and finish_date and finish_time:
-            start_datetime = datetime.combine(start_date, start_time)
-            finish_datetime = datetime.combine(finish_date, finish_time)
-            new_task = {
-                "Task": task,
-                "Start": start_datetime,
-                "Finish": finish_datetime,
-                "Resource": resource
-            }
-            st.session_state.tasks.append(new_task)
-            update_and_save_tasks()  
-            st.experimental_rerun()
+def render_task_management_interface():
+    streamlit.subheader("Eliminar Tareas o Cambiar Estado")
+    
+    for task_index, current_task in enumerate(streamlit.session_state.tasks_list):
+        column_task_name, column_start_date, column_finish_date, column_status_selector, column_delete_button, column_update_button = streamlit.columns([2, 2, 2, 2, 1, 1])
+        
+        column_task_name.write(current_task['Task'])
+        column_start_date.write(current_task['Start'])
+        column_finish_date.write(current_task['Finish'])
+        
+        current_task_resource = current_task['Resource']
+        selector_unique_key = f"status_selector_{task_index}"
+        
+        possible_statuses_list = ['Not Started', 'Incomplete', 'Complete']
+        current_status_index = possible_statuses_list.index(current_task_resource)
+        
+        new_task_resource = column_status_selector.selectbox(
+            "Estado", 
+            possible_statuses_list, 
+            index=current_status_index, 
+            key=selector_unique_key
+        )
+        
+        delete_button_is_clicked = column_delete_button.button("Eliminar", key=f"delete_button_{task_index}")
+        
+        if delete_button_is_clicked:
+            delete_task_from_session_state(task_index)
         else:
-            st.error("Por favor, completa todas las fechas y horas.")
+            update_button_is_clicked = column_update_button.button("Actualizar", key=f"update_button_{task_index}")
+            if update_button_is_clicked and new_task_resource != current_task_resource:
+                update_task_status_in_session_state(task_index, new_task_resource)
 
-#eliminar o cambiar el estado de una tarea
-def delete_or_update_task(task_index, new_resource=None):
-    if new_resource:
-        st.session_state.tasks[task_index]["Resource"] = new_resource
-        update_and_save_tasks()  
-    else:
-        del st.session_state.tasks[task_index]
-        update_and_save_tasks()  
-    st.experimental_rerun()
+def main_application_execution():
+    initialize_session_state()
+    
+    current_session_dataframe = pandas.DataFrame(streamlit.session_state.tasks_list)
+    streamlit.dataframe(current_session_dataframe)
+    
+    render_gantt_chart()
+    render_add_new_task_form()
+    render_task_management_interface()
 
-st.subheader("Eliminar Tareas o Cambiar Estado")
-for i, task in enumerate(st.session_state.tasks):
-    col1, col2, col3, col4, col5, col6, col7 = st.columns([1, 1, 1, 1, 1, 0.1, 0.1])
-    col1.write(task['Task'])
-    col2.write(task['Start'])
-    col3.write(task['Finish'])
-    current_resource = task['Resource']
-    selectbox_key = f"selectbox_{i}"
-    new_resource = col4.selectbox("Estado", ['Not Started', 'Incomplete', 'Complete'], index=['Not Started', 'Incomplete', 'Complete'].index(current_resource), key=selectbox_key)
-    delete_button = col5.button("Eliminar", key=f"delete_{i}")
-    if delete_button:
-        delete_or_update_task(i)
-    else:
-        update_button = col6.button("Actualizar", key=f"update_{i}")
-        if update_button and new_resource != current_resource:
-            delete_or_update_task(i, new_resource)
-
-
+if __name__ == "__main__":
+    main_application_execution()
